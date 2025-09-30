@@ -1,0 +1,71 @@
+import requests
+from bs4 import BeautifulSoup
+import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+def scrape_movies(url):
+    headers = {
+        "User -Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+                      " AppleWebKit/537.36 (KHTML, like Gecko)"
+                      " Chrome/90.0.4430.93 Safari/537.36"
+    }
+    response = requests.get(url, headers=headers)
+    if response.status_code != 200:
+        raise Exception(f"Falha ao acessar a página: {response.status_code}")
+    
+    soup = BeautifulSoup(response.text, 'html.parser')
+    movies = []
+    
+    # Cada filme está dentro de uma div com a classe 'lister-item mode-advanced'
+    for item in soup.find_all('div', class_='lister-item mode-advanced'):
+        # Título
+        header = item.find('h3', class_='lister-item-header')
+        title = header.find('a').text.strip() if header else None
+        
+        # Sinopse (descrição curta)
+        # A sinopse está dentro da tag <p> com classe 'text-muted' e sem outras classes
+        synopsis_tag = item.find_all('p', class_='text-muted')
+        synopsis = None
+        if len(synopsis_tag) > 1:
+            synopsis = synopsis_tag[1].text.strip()
+        
+        if title and synopsis:
+            movies.append({'title': title, 'synopsis': synopsis})
+    
+    return pd.DataFrame(movies)
+
+def recommend_movies(df, movie_title, top_n=5):
+    # Verifica se o filme está no dataframe
+    if movie_title not in df['title'].values:
+        raise ValueError(f"Filme '{movie_title}' não encontrado no dataset.")
+    
+    tfidf = TfidfVectorizer(stop_words='english')
+    tfidf_matrix = tfidf.fit_transform(df['synopsis'])
+    
+    cosine_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
+    
+    indices = pd.Series(df.index, index=df['title']).drop_duplicates()
+    idx = indices[movie_title]
+    
+    sim_scores = list(enumerate(cosine_sim[idx]))
+    sim_scores = sorted(sim_scores, key=lambda x: x[1], reverse=True)
+    sim_scores = sim_scores[1:top_n+1]  # Ignora o próprio filme
+    
+    movie_indices = [i[0] for i in sim_scores]
+    return df['title'].iloc[movie_indices]
+
+if __name__ == "__main__":
+    url = 'https://www.imdb.com/search/title/?groups=top_100&sort=user_rating,desc&count=50'
+    df_movies = scrape_movies(url)
+    print("Filmes coletados:")
+    print(df_movies.head())
+    
+    movie_to_recommend = 'The Shawshank Redemption'
+    try:
+        recommendations = recommend_movies(df_movies, movie_to_recommend)
+        print(f"\nRecomendações para '{movie_to_recommend}':")
+        for rec in recommendations:
+            print(rec)
+    except ValueError as e:
+        print(e)
